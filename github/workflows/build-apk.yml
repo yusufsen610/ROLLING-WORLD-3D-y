@@ -1,3 +1,4 @@
+
 name: APK Derle
 
 on:
@@ -90,9 +91,8 @@ jobs:
           path: ${{ env.PROJECT_DIR }}/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
-      # --- İsteğe bağlı: imzalı release APK (yalnızca KEYSTORE_BASE64 secret'ı tanımlıysa) ---
+      # --- İsteğe bağlı: imzalı release APK ---
       # Gerekli Secrets: KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
-      # Gerçek reklam kimlikleri için: ADMOB_APP_ID, ADMOB_REWARDED_ID, ADMOB_INTERSTITIAL_ID
       - name: Release APK derle (imzalı)
         if: ${{ env.KEYSTORE_BASE64 != '' }}
         working-directory: ${{ env.PROJECT_DIR }}
@@ -121,3 +121,4 @@ jobs:
           name: RollingWorld3D-release-apk
           path: ${{ env.PROJECT_DIR }}/**/build/outputs/apk/release/*.apk
           if-no-files-found: error
+          
