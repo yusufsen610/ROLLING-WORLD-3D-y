@@ -11,12 +11,50 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     env:
       KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
     steps:
       - name: Depoyu al
         uses: actions/checkout@v4
+
+      - name: ZIP dosyasını bul ve aç
+        run: |
+          set -e
+          ZIP=""
+          if [ -f "RollingWorld3D_Android.zip" ]; then
+            ZIP="RollingWorld3D_Android.zip"
+          else
+            ZIP="$(ls -1 RollingWorld3D*.zip 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$ZIP" ]; then
+            echo "::error::Depo ana dizininde RollingWorld3D_Android.zip bulunamadı."
+            ls -la
+            exit 1
+          fi
+          echo "Kullanılan ZIP: $ZIP"
+          mkdir -p "$RUNNER_TEMP/proj"
+          unzip -q -o "$ZIP" -d "$RUNNER_TEMP/proj"
+          echo "ZIP içeriği (ilk 40 dosya):"
+          find "$RUNNER_TEMP/proj" -type f -not -path '*/__MACOSX/*' | head -n 40
+
+      - name: Android proje klasörünü tespit et
+        run: |
+          set -e
+          SETTINGS="$(find "$RUNNER_TEMP/proj" -type f \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -not -path '*/__MACOSX/*' -not -path '*/node_modules/*' \
+            | awk '{ print length($0) " " $0 }' | sort -n | head -n 1 | cut -d' ' -f2-)"
+          if [ -z "$SETTINGS" ]; then
+            echo "::error::ZIP içinde settings.gradle bulunamadı; bu bir Android/Gradle projesi görünmüyor."
+            exit 1
+          fi
+          PROJECT_DIR="$(dirname "$SETTINGS")"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Proje klasörü: $PROJECT_DIR"
+          ls -la "$PROJECT_DIR"
+          if [ ! -f "$PROJECT_DIR/app/build.gradle" ] && [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "::warning::app/build.gradle bulunamadı; modül adı 'app' değilse derleme komutu yine de denenecek."
+          fi
 
       - name: JDK 17 kur
         uses: actions/setup-java@v4
@@ -32,21 +70,32 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Debug APK derle (Google test reklamları)
-        run: gradle assembleDebug --stacktrace --no-daemon
+      - name: Debug APK derle
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          set -e
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            echo "Projenin kendi Gradle Wrapper'ı kullanılıyor."
+            chmod +x gradlew
+            ./gradlew assembleDebug --stacktrace --no-daemon
+          else
+            echo "Wrapper eksik; Gradle 8.9 doğrudan kullanılıyor."
+            gradle assembleDebug --stacktrace --no-daemon
+          fi
 
       - name: Debug APK yükle
         uses: actions/upload-artifact@v4
         with:
           name: RollingWorld3D-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ env.PROJECT_DIR }}/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
-      # --- İsteğe bağlı: imzalı release APK (yalnızca depo gizli anahtarları tanımlıysa) ---
+      # --- İsteğe bağlı: imzalı release APK (yalnızca KEYSTORE_BASE64 secret'ı tanımlıysa) ---
       # Gerekli Secrets: KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
       # Gerçek reklam kimlikleri için: ADMOB_APP_ID, ADMOB_REWARDED_ID, ADMOB_INTERSTITIAL_ID
       - name: Release APK derle (imzalı)
         if: ${{ env.KEYSTORE_BASE64 != '' }}
+        working-directory: ${{ env.PROJECT_DIR }}
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -55,15 +104,20 @@ jobs:
           ADMOB_REWARDED_ID: ${{ secrets.ADMOB_REWARDED_ID }}
           ADMOB_INTERSTITIAL_ID: ${{ secrets.ADMOB_INTERSTITIAL_ID }}
         run: |
+          set -e
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           export KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
-          gradle assembleRelease --stacktrace --no-daemon
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x gradlew
+            ./gradlew assembleRelease --stacktrace --no-daemon
+          else
+            gradle assembleRelease --stacktrace --no-daemon
+          fi
 
       - name: Release APK yükle
         if: ${{ env.KEYSTORE_BASE64 != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: RollingWorld3D-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: ${{ env.PROJECT_DIR }}/**/build/outputs/apk/release/*.apk
           if-no-files-found: error
-          
